@@ -51,7 +51,7 @@ my-plugin/
 | `version` | `x.y.z`，三段都是数字，例如 `1.0.0` |
 | `entry` | 相对路径，默认 `index.js`，必须以 `.js` 结尾，最长 80。不能是绝对路径，也不能以 `.` 开头 |
 | `permissions` | 至少一项，只能用下面「权限」表里的名字 |
-| `httpAllow` | 最多 8 个公网域名。声明了 `http.get` 就必须写；没声明就必须是空的，或者不写 |
+| `httpAllow` | 最多 16 个公网域名。声明了 `http.get` 就必须写；没声明就必须是空的，或者不写 |
 
 `httpAllow` 里的主机至少要有两段，例如 `api.example.com`。不能写 IP、`localhost`、`.local`。Harbor 会转成小写。只声明 `http.post` 时，`httpAllow` 留空。内网地址不写在这里，由用户在设置的 `origin` 字段里保存。
 
@@ -153,8 +153,8 @@ const text = await harbor.call(method, args);
 | `createPlaylist` | `library.write` | `{ name, mediaType, ids }`。`ids` 可省略 |
 | `openUrl` | `links.open` | `{ url }` |
 | `openItem` | `library.read` | `{ id }`，打开 Harbor 里这条的详情 |
-| `httpGet` | `http.get` | `{ url, headers }`。`headers` 可省略，见「网络」 |
-| `httpPost` | `http.post` | `{ url, headers, body }`。`headers` 和 `body` 可省略，见「网络」 |
+| `httpGet` | `http.get` | `{ url, headers, responseType, includeHeaders, timeoutMs }`。后四个可省略，见「网络」 |
+| `httpPost` | `http.post` | `{ url, headers, body, responseType, includeHeaders, timeoutMs }`。`headers`、`body` 和后三个可省略，见「网络」 |
 | `notify` | 无 | `{ message, level }`。`message` 最长 80。`level` 是 `success` 或 `error`，省略是 `success`。Harbor 弹出一条提示 |
 | `storageGet` | 无 | 无。还没存过时得到 `null` |
 | `storageSet` | 无 | `{ value }`。序列化后最长 32000 个字符。不能用来添加收藏 |
@@ -225,7 +225,7 @@ harbor.handle("getDetail", async ({ id }) => {
 | `genres` | 最多 8 项，每项 24 字 |
 | `runtime` | 最多 24。`107分钟` 会显示成 `1h 47m` |
 | `episodes` | 最多 16，标题旁边的短标签，例如「12集」。这不是分集列表 |
-| `episodeList` | 最多 60 集 |
+| `episodeList` | 最多 200 集。多出来的不显示 |
 | `photos` | 最多 24 张 |
 | `regions` / `languages` | 最多 6 项，每项 24 字 |
 | `releaseDate` | 最多 40 |
@@ -235,6 +235,8 @@ harbor.handle("getDetail", async ({ id }) => {
 | `playable` | 只有严格等于 `false` 才表示这条没有播放地址。不写时详情上仍有播放按钮 |
 
 分集的 `id` 规则和卡片 id 一样，不能重复。`title` 最多 80；没写标题但有 `index` 时，Harbor 显示「第N集」。`overview` 最多 280。`index` 从 1 到 9999。`season` 最多 16。多于一个季时，界面按季分开。点某一集会用这一集的 `id` 调 `getPlayInfo`。分集也可以写 `playable: false`，这时不显示这一集的播放按钮和心。不写时仍可播放。
+
+可播放的分集多于一集时，播放器可以上一集、下一集，也能打开剧集列表，播完会自动播下一集。每一集都会再调一次 `getPlayInfo`。分集写了不同的 `season`，并且整份列表里不止一个季名时，播放器只排当前这一季。点详情上的播放、而不是某一集时，从还没看完的一集开始；没有的话从第一集可播放的开始。只有一集可播放时，按单条影片播放。
 
 相册的 `url` 必须是可用图片。`caption` 最多 40。相册在演职员上面。没有 `photos` 就不显示相册，没有 `episodeList` 就不显示分集。
 
@@ -269,11 +271,26 @@ harbor.handle("getPlayInfo", async () => {
 
 - http 或 https，最长 2000，不能有用户名、密码。可以带端口，例如 `http://live.example.com:8080/a.m3u8`
 - 主机名等于 `httpAllow` 里的某一项，或者是它的子域名。名单是 `example.com` 时，`cdn.example.com` 可以播放
-- 不能是 IP 或 `localhost`
+- 或者协议、主机和端口与用户在设置里保存过的 `origin` 相同。保存了 `http://192.168.1.10:8080`，就可以播放 `http://192.168.1.10:8080/a.m3u8`。换端口、换协议，或者没保存过的 IP 和 `localhost`，仍然拒绝。链路本地地址 `169.254.*.*` 保存不下来，也不能播放
+
+Harbor 只检查 `getPlayInfo` 返回的这个地址。播放器接着拉分片、跟随跳转时，不再用这套站点名单拦截。
 
 不满足时用户会看到「没有播放地址」「只允许 http 或 https」或「该地址不在插件允许的站点内」。
 
-`headers` 是可选的请求头，最多 8 个。名字是普通的头名称，值最长 500，不能换行。`User-Agent` 会作为这次播放的浏览器标识。`Referer`、`Origin`、`Cookie`、`Authorization` 会跟着这次播放的请求一起发出，分片请求也带上。`Host`、`Range`、`Content-Length` 这类头会被丢掉。不写 `headers` 就按普通请求去拉。
+`headers` 是可选的请求头，最多 8 个。名字是普通的头名称，值最长 4096，不能换行。`User-Agent` 会作为这次播放的浏览器标识。`Referer`、`Origin`、`Cookie`、`Authorization` 会跟着这次播放的请求一起发出，分片请求也带上。`Host`、`Range`、`Content-Length` 这类头会被丢掉。不写 `headers` 就按普通请求去拉。超长的头也会被丢掉，不会报错。
+
+同一条影片可以再给 `lines`，播放器里会出现「线路」。至少 2 条、最多 8 条。`id` 匹配 `^[a-zA-Z0-9_-]{1,32}$`，`label` 最长 24。不写 `url` 的那一条用上面的 `url` 和 `headers`，这样的条目只能有一条。写了 `url` 的条目单独检查地址，规则和播放地址相同；不写 `headers` 就沿用上面的请求头，写了就只用这一条自己的。不合格的条目会被丢掉。剩下不足两条时不显示菜单。正在播放的是 `url` 那一条。用户换线路时 Harbor 用当前进度重新打开选中的地址，不再调用 `getPlayInfo`。进度、上下集和自动连播仍按这条影片计算。直播也可以换线路，但不从中间继续。下一集会再调 `getPlayInfo`，线路以那一次的返回为准。Harbor 不记住用户选过哪一条。
+
+```js
+return {
+  url: "https://cdn.example.com/a.m3u8",
+  headers: { Referer: "https://cdn.example.com/" },
+  lines: [
+    { id: "main", label: "线路1" },
+    { id: "backup", label: "线路2", url: "https://cdn2.example.com/a.m3u8" },
+  ],
+};
+```
 
 这种播放不写进服务器。不是直播时，Harbor 在本机记住播放位置，下次播放同一条从这里继续。卡片和分集海报底部会显示这条进度。记下标题之后，它会和媒体库里没看完的内容一起出现在首页的「继续观看」和继续观看列表里，按最近观看时间排列。设置的「插件」里有「显示在继续观看」。用户关掉后，这个插件的条目从这两处隐藏，本机进度还在，再次打开会重新出现。再次安装不会清掉这个开关，移除插件才会清掉。Harbor 不会把这个开关告诉插件。右键可以把它从继续观看移除。进度超过片长的 95% 之后，下次从头播放，进度条也消失，继续观看里也不再出现。不到 10 秒不记。还没有拿到片长时不显示进度条，也不会进继续观看。直播不记进度，播放器也不显示进度条和时间，只显示「直播」，也不能快进或拖动。播放和暂停还在。
 
@@ -286,6 +303,7 @@ harbor.handle("getPlayInfo", async () => {
 | `show` | 打开插件列表，或插件配置弹窗出现时 | `{ slot: "page" }` 或 `{ slot: "settings" }` |
 | `filter` | 用户点了筛选 | `{ id }` |
 | `sort` | 用户改了排序或升降序 | `{ id, order }`。`order` 是 `asc` 或 `desc` |
+| `source` | 用户在列表顶部换了来源 | `{ id }`。见 `sourceSwitcher` |
 | `search` | 插件自己的列表里，用户在搜索框提交 | `{ query }` |
 | `view` | 切换海报、横图、列表 | `{ id }`：`poster`、`thumb` 或 `list` |
 | `page` | 翻页 | `{ page }`，从 1 开始 |
@@ -423,6 +441,10 @@ harbor.setLibrary({
 还可以只给 `itemIds: ["媒体库id"]`，不给 `items`。每个合法 id 会变成一张卡片，点击打开媒体库详情。新插件用 `items`，把 `open` 写清楚。
 
 `status` 是 `loading`、`ready` 或 `error`，不写就是 `ready`。`error` 最长 200。`loading` 且还没有卡片时是骨架屏。`error` 显示「没有内容」。`ready` 但没有卡片时，有搜索词显示「没有找到相关条目」，否则显示「没有可打开的条目」。
+
+`error` 时可以再写 `action: "settings"`。这时「没有内容」下面有「打开设置」，点开的是这个插件自己的设置。其他状态写了 `action` 会被丢掉。
+
+`sourceSwitcher` 出现在筛选上面，用来切换片源。`options` 至少 2 项、最多 32 项。`id` 和筛选一样，`label` 最长 24。不足两项、id 重复或不合格的项会被丢掉。`activeId` 必须是其中一项，否则用第一项。用户选了另一项时 Harbor 发 `source`，内容是 `{ id }`。Harbor 不重新加载列表，由插件自己处理。
 
 工具栏只在你声明了对应能力时出现：
 
@@ -594,29 +616,32 @@ harbor.on("settings", async (payload) => {
 - https 或 http，最长 500，不能带用户名和密码。http 图片只在用户保存过的那台机器上由 Harbor 代为请求后显示。
 - 或者插件自己解开后的内联图片：`data:image/png;base64,...`、`jpeg`、`webp`、`gif`。整段最长 400000 个字符。
 
-地址的主机在 `httpAllow` 里，或者是其中某一项的子域名时，Harbor 会代为请求 https、端口 443 的图片。例如名单是 `example.com`，`img.example.com` 上的海报可以显示。用户保存过的地址上的图片同样代为请求，可以是 http，也可以带别的端口。请求的 Referer 是 `图片协议://图片所在主机/`。只接受 jpeg、png、webp、gif，最大 512KB。https 代为请求失败，或者主机不在名单里时，Harbor 改为直接显示这个地址。http 不直接显示。横图背景只用代为请求成功的结果。
+地址的主机在 `httpAllow` 里，或者是其中某一项的子域名时，Harbor 会代为请求 https、端口 443 的图片。例如名单是 `example.com`，`img.example.com` 上的海报可以显示。用户保存过的地址上的图片同样代为请求，可以是 http，也可以带别的端口。请求的 Referer 是 `图片协议://图片所在主机/`。只接受 jpeg、png、webp、gif，最大 2MB。https 代为请求失败，或者主机不在名单里时，Harbor 改为直接显示这个地址。http 不直接显示。横图背景只用代为请求成功的结果。
 
-插件脚本里的 `httpGet` 用来拿文本和 JSON，不负责把图片变成可显示的地址。把 https 地址放进 `poster` 即可。
+插件脚本里的 `httpGet` 用来拿文本、JSON，或一段 Base64 字节。它不负责把图片变成可显示的地址。封面是普通图片时，把 https 地址放进 `poster`。封面是加密字节时，用 `responseType: "base64"` 拿密文，解开后再放 `data:image/...;base64,...`。
 
 ## 网络
 
-`harbor.call("httpGet", { url, headers })`：
+`harbor.call("httpGet", { url, headers, responseType, includeHeaders, timeoutMs })`：
 
 - `http` 或 `https`，最长 2000，可以带端口。不能在地址里写用户名和密码。
-- 公网域名要等于 `httpAllow` 的某一项，或者是它的子域名。用户在设置里保存过的地址同样可以读取，包括内网 IPv4、`127.0.0.1` 和 `localhost`。没保存过的 IP 仍然拒绝。播放地址不走这条例外，见 `getPlayInfo`。
-- `headers` 可省略。最多 8 个，名字只能是字母、数字和连字符，值最长 500，不能换行。`Host`、`Content-Length`、`Transfer-Encoding`、`Connection`、`Keep-Alive`、`Upgrade`、`Trailer`、`TE`、`Proxy-Connection`、`Proxy-Authorization`、`Range` 会被丢掉。
+- 公网域名要等于 `httpAllow` 的某一项，或者是它的子域名。用户在设置里保存过的地址同样可以读取，包括内网 IPv4、`127.0.0.1` 和 `localhost`。没保存过的 IP 仍然拒绝。已保存的地址也可以作为播放地址，见 `getPlayInfo`。
+- `headers` 可省略。最多 8 个，名字只能是字母、数字和连字符，值最长 4096，不能换行。超长的头会被丢掉，不会报错。`Host`、`Content-Length`、`Transfer-Encoding`、`Connection`、`Keep-Alive`、`Upgrade`、`Trailer`、`TE`、`Proxy-Connection`、`Proxy-Authorization`、`Range` 会被丢掉。
+- `responseType` 可省略，默认 `text`。`text` 要求正文是 UTF-8，否则是「响应不是文本」。`base64` 把原始字节编成标准 Base64 字符串返回。512KB 限制的是原始字节，不是编码后的字符串。
+- `includeHeaders` 可省略，默认 `false`。`false` 时只返回正文。`true` 时返回 `{ status, headers, body }`。`headers` 只保留 `content-type`、`etag`、`last-modified` 和 `set-cookie`。`set-cookie` 是字符串数组，最多 8 条。这时非成功状态也返回这份对象，不再报「请求失败」。`body` 仍按 `responseType` 编码。
 - 跳转最多跟随 3 次，下一跳必须仍是 `httpAllow` 里的公网域名，或用户保存过的同一台机器。跳到别的机器会失败。301、302、303 改成 GET，不再带正文。307、308 保持原来的方法。
-- 最多等 15 秒。正文最大 512KB，再大是「响应过大」。
-- 不是成功状态时，错误是「请求失败: 状态码」。正文必须是 UTF-8 文本，否则是「响应不是文本」。
+- `timeoutMs` 可省略，默认 15000。只能是 1000 到 15000 的整数，否则是「参数无效」。这一次请求连同跳转一共只等这么久，超时是「请求超时」。
+- 正文最大 512KB，再大是「响应过大」。网络失败、响应过大、跳转失败在两种返回方式下都报错。
+- 没写 `includeHeaders` 或它为 `false` 时，不是成功状态的错误是「请求失败: 状态码」。
 - 没写 `User-Agent` 时，Harbor 带一个桌面浏览器的。没写 `Referer` 时，设成 `请求协议://你请求的主机/`。`Accept` 默认是 `application/json, text/plain, */*`。
 
 海报里，清单上的公网图片仍然只代拉 https、端口 443。已保存地址上的 http 图片也会代拉，见「图片」。`httpGet` 不负责显示图片。
 
-`harbor.call("httpPost", { url, headers, body })` 需要 `http.post`：
+`harbor.call("httpPost", { url, headers, body, responseType, includeHeaders, timeoutMs })` 需要 `http.post`：
 
 - `url` 的规则和 `httpGet` 相同。保存过的地址可以是内网 IPv4、`127.0.0.1` 或 `localhost`，并带端口。没保存过的 IP 仍然拒绝。
 - `body` 是字符串，可省略，最长 16000。有正文且没写 `Content-Type` 时，Harbor 设成 `application/json`。
-- 请求头、跳转、15 秒、512KB 和状态码，都和 `httpGet` 一样。
+- `responseType`、`includeHeaders`、`timeoutMs`、请求头、跳转、512KB 和状态码，都和 `httpGet` 一样。
 
 ```js
 const text = await harbor.call("httpPost", {
@@ -632,6 +657,17 @@ const text = await harbor.call("httpPost", {
 const text = await harbor.call("httpGet", {
   url: "https://api.example.com/list?page=1",
 });
+
+const cover = await harbor.call("httpGet", {
+  url: "https://img.example.com/enc/cover.jpg",
+  responseType: "base64",
+});
+
+const play = await harbor.call("httpGet", {
+  url: "https://api.example.com/play/123",
+  includeHeaders: true,
+});
+// play.status、play.body，以及 play.headers["set-cookie"]
 ```
 
 ## 一个最小插件
