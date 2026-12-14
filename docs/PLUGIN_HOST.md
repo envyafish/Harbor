@@ -59,7 +59,7 @@ my-plugin/
 | `permissions` | 至少一项，只能用下面「权限」表里的名字 |
 | `httpAllow` | 最多 16 个公网域名。声明了 `http.get` 就必须写；没声明就必须是空的，或者不写 |
 
-`httpAllow` 里的主机至少要有两段，例如 `api.example.com`。不能写 IP、`localhost`、`.local`。Harbor 会转成小写。只声明 `http.post` 时，`httpAllow` 留空。内网地址不写在这里，由用户在设置的 `origin` 字段里保存。
+`httpAllow` 里的主机至少要有两段，例如 `api.example.com`。不能写 IP、`localhost`、`.local`。Harbor 会转成小写。只声明 `http.post`、`http.put` 或 `http.delete` 时，`httpAllow` 留空。内网地址不写在这里，由用户在设置的 `origin` 字段里保存。
 
 清单最大 16KB。脚本最大 256KB，必须是 UTF-8。
 
@@ -96,12 +96,14 @@ const text = await harbor.call(method, args);
 | --- | --- |
 | `library.read` | 读媒体库，并用 `openItem` 打开一条的详情 |
 | `library.write` | 改收藏、已看，以及播放列表。不能删除 |
-| `links.open` | 用系统浏览器打开一个 http 或 https 网页。不限于 `httpAllow` |
+| `links.open` | 用系统打开一个地址。http 和 https 交给浏览器，其他协议交给登记了该协议的程序。不限于 `httpAllow` |
 | `http.get` | 读取 `httpAllow` 里的公网站点，或用户在设置里保存过的地址 |
 | `http.post` | 向 `httpAllow` 里的公网站点，或用户在设置里保存过的地址，提交一段文本 |
+| `http.put` | 向这些地址提交更新，规则和 `http.post` 相同 |
+| `http.delete` | 删除这些地址上的资源。可以不带正文 |
 | `ui.sidebar` | 在侧栏「插件」一组里放一个入口 |
 | `ui.page` | 自己的列表页、首页上的一行，以及 Harbor 搜索里的一组结果 |
-| `ui.detail` | 详情页「更多操作」里的菜单项，以及电影、剧集详情里的一块内容 |
+| `ui.detail` | 详情页上 Harbor 按钮后面的操作，以及电影、剧集详情里的一块内容 |
 | `ui.cardMenu` | 卡片右键里的自定义项 |
 | `ui.settings` | 插件卡片弹窗里的一块表单 |
 | `playback.events` | 收到播放的开始、暂停和结束，包括插件自己的地址 |
@@ -163,6 +165,8 @@ const text = await harbor.call(method, args);
 | `openItem` | `library.read` | `{ id }`，打开 Harbor 里这条的详情 |
 | `httpGet` | `http.get` | `{ url, headers, responseType, includeHeaders, timeoutMs }`。后四个可省略，见「网络」 |
 | `httpPost` | `http.post` | `{ url, headers, body, responseType, includeHeaders, timeoutMs }`。`headers`、`body` 和后三个可省略，见「网络」 |
+| `httpPut` | `http.put` | 参数和 `httpPost` 相同 |
+| `httpDelete` | `http.delete` | 参数和 `httpPost` 相同。`body` 可省略 |
 | `notify` | 无 | `{ message, level }`。`message` 最长 80。`level` 是 `success` 或 `error`，省略是 `success`。Harbor 弹出一条提示 |
 | `storageGet` | 无 | 无。还没存过时得到 `null` |
 | `storageSet` | 无 | `{ value }`。序列化后最长 32000 个字符。不能用来添加收藏 |
@@ -173,7 +177,7 @@ const text = await harbor.call(method, args);
 
 `createPlaylist` 的 `name` 最长 80。`mediaType` 只能是 `Video` 或 `Audio`。
 
-`openUrl` 的地址最长 2000，协议只能是 `http` 或 `https`。
+`openUrl` 的地址最长 2000。http 和 https 不能带用户名和密码，由系统浏览器打开。也可以是别的协议，例如 `iina:`，由系统交给登记了这个协议的程序。`file`、`javascript`、`data`、`blob` 不行。
 
 `getItems` 可以带这些字符串，每个最长 200：`parentId`、`includeItemTypes`、`sortBy`、`sortOrder`、`searchTerm`、`genres`、`genreIds`、`filters`、`years`、`officialRatings`、`tags`、`tagIds`、`studios`、`studioIds`、`videoTypes`、`containers`、`audioCodecs`、`audioLayouts`、`audioLanguages`、`videoCodecs`、`extendedVideoTypes`、`subtitleCodecs`、`subtitleLanguages`、`resolution`、`ids`、`artistIds`、`personIds`、`personTypes`、`anyProviderIdEquals`。
 
@@ -233,7 +237,7 @@ harbor.handle("getDetail", async ({ id }) => {
 | `genres` | 最多 8 项，每项 24 字 |
 | `runtime` | 最多 24。`107分钟` 会显示成 `1h 47m` |
 | `episodes` | 最多 16，标题旁边的短标签，例如「12集」。这不是分集列表 |
-| `episodeList` | 最多 200 集。多出来的不显示 |
+| `episodeList` | 不限条数。重复 id 和不合格的分集会被丢掉 |
 | `photos` | 最多 24 张 |
 | `regions` / `languages` | 最多 6 项，每项 24 字 |
 | `releaseDate` | 最多 40 |
@@ -242,11 +246,11 @@ harbor.handle("getDetail", async ({ id }) => {
 | `url` | 原页面，必须是 https，最长 500，不能带账号密码。播放按钮旁边会出现「原页面」，用系统浏览器打开 |
 | `playable` | 只有严格等于 `false` 才表示这条没有播放地址。不写时详情上仍有播放按钮 |
 
-分集的 `id` 规则和卡片 id 一样，不能重复。`title` 最多 80；没写标题但有 `index` 时，Harbor 显示「第N集」。`overview` 最多 280。`index` 从 1 到 9999。`season` 最多 16。多于一个季时，界面按季分开。点某一集会用这一集的 `id` 调 `getPlayInfo`。分集也可以写 `playable: false`，这时不显示这一集的播放按钮。不写时仍可播放。分集不能标记。
+分集的 `id` 规则和卡片 id 一样，不能重复。`title` 最多 80；没写标题但有 `index` 时，Harbor 显示「第N集」。`overview` 最多 280。`index` 从 1 到 9999。`season` 最多 16。多于一个季时，界面按季分开。分集可以在网格和列表之间切换，也可以按集数正序或倒序。网格或列表的选择和 Harbor 剧集详情是同一份。点某一集会用这一集的 `id` 调 `getPlayInfo`。分集也可以写 `playable: false`，这时不显示这一集的播放按钮。不写时仍可播放。分集不能标记。
 
-可播放的分集多于一集时，播放器可以上一集、下一集，也能打开剧集列表，播完会自动播下一集。每一集都会再调一次 `getPlayInfo`。分集写了不同的 `season`，并且整份列表里不止一个季名时，播放器只排当前这一季。点详情上的播放、而不是某一集时，从还没看完的一集开始；没有的话从第一集可播放的开始。只有一集可播放时，按单条影片播放。
+可播放的分集多于一集时，播放器可以上一集、下一集，也能打开剧集列表，播完会自动播下一集。每一集都会再调一次 `getPlayInfo`。分集写了不同的 `season`，并且整份列表里不止一个季名时，播放器只连播当前这一季，剧集列表里可以改选别的季。点详情上的播放、而不是某一集时，从还没看完的一集开始；没有的话从第一集可播放的开始。只有一集可播放时，按单条影片播放。
 
-相册的 `url` 必须是可用图片。`caption` 最多 40。相册在演职员上面。没有 `photos` 就不显示相册，没有 `episodeList` 就不显示分集。
+相册的 `url` 必须是可用图片。`caption` 最多 40。相册在演职员下面。没有 `photos` 就不显示相册，没有 `episodeList` 就不显示分集。
 
 详情页有返回：先回到上一页，没有上一页就回到这个插件的列表。
 
@@ -333,15 +337,12 @@ return {
 | 事件 | 什么时候 | 内容 |
 | --- | --- | --- |
 | `show` | 打开插件列表，或插件配置弹窗出现时 | `{ slot: "page" }` 或 `{ slot: "settings" }` |
-| `filter` | 用户点了筛选 | `{ id }` |
-| `sort` | 用户改了排序或升降序 | `{ id, order }`。`order` 是 `asc` 或 `desc` |
+| `filter` | 用户点了筛选、换了分组、在列表搜索框里停了大约 300 毫秒、改了排序，或翻了页 | `{ id, groupId, query, sortId, order, page }`。`id` 是当前筛选，换组时用那一组的第一个筛选。`groupId` 是这个筛选项所在的分组，没有分组时是空字符串。`query` 是关键字，这一组不显示搜索框时是空字符串。`sortId` 是当前排序，没有排序时是空字符串。`order` 是 `asc` 或 `desc`。筛选、搜索和排序时 `page` 是 1，翻页时是目标页 |
 | `source` | 用户在列表顶部换了来源 | `{ id }`。见 `sourceSwitcher` |
-| `search` | 插件自己的列表里，用户在搜索框提交 | `{ query }` |
 | `view` | 切换海报、横图、列表 | `{ id }`：`poster`、`thumb` 或 `list` |
-| `page` | 翻页 | `{ page }`，从 1 开始 |
 | `home` | 应用打开大约 20 秒后，以及之后大约每 15 分钟 | `{}`。用来刷新首页那一行。只发给有 `ui.page` 的插件 |
 | `detail` | 打开媒体库里一部电影、剧集或单集的详情 | `{ item }`，条目见上面的字段。只发给有 `ui.detail` 的插件 |
-| `detailAction` | 用户点了详情页「更多操作」里的插件项 | `{ actionId, item }`。`item` 是媒体库条目 |
+| `detailAction` | 用户点了详情页上的插件按钮 | `{ actionId, item }`。媒体库详情上 `item` 是媒体库条目，插件自己的详情上 `item` 是插件条目 |
 | `cardMenu` | 用户点了右键里的插件项 | `{ actionId, item }` |
 | `settings` | 用户提交了设置 | `{ values }`，键是字段 id |
 | `playback` | 播放开始、暂停或结束 | `{ phase, positionSec, item, pluginId? }`。`phase` 是 `start`、`pause` 或 `end`。媒体库播放没有 `pluginId`。插件自己的地址播放时带 `pluginId`，`item.id` 是这个插件给出的卡片或分集 id |
@@ -412,10 +413,10 @@ harbor.register({
 
 `detailActions` 用 `scope` 决定出现在哪。不写时当作 `library`。
 
-- `library`：Harbor 自己的电影、剧集、单集详情。播放、收藏、标记已看旁边有「更多操作」。点开后，Harbor 自己的项在上面，例如添加到播放列表、删除。插件的 `label` 接在下面。专辑、艺人、播放列表和人物页没有这个按钮。
-- `plugin`：只出现在这个插件自己的详情页，播放按钮旁边的「更多操作」里。不会出现在 Harbor 的详情页上。
+- `library`：Harbor 自己的电影、剧集、单集详情。按钮排在播放、收藏和标记已看后面。专辑、艺人、播放列表和人物页没有这些按钮。
+- `plugin`：只出现在这个插件自己的详情页，排在 Harbor 自己的按钮后面。不会出现在 Harbor 的详情页上。
 
-每个插件最多 4 行，两种作用域加在一起算。点某一行不会自己打开页面，也不会改 Harbor 的播放和收藏。插件收到 `detailAction` 之后自己决定下一步，例如用 `openUrl` 打开网页。`actionId` 就是登记时的 `id`。
+每个插件最多 4 个按钮，两种作用域加在一起算。点一个按钮不会自己打开页面，也不会改 Harbor 的播放和收藏。插件收到 `detailAction` 之后自己决定下一步，例如用 `openUrl` 打开网页或外部播放器。`actionId` 就是登记时的 `id`。
 
 `cardMenu` 也用同一个 `scope`，不写时当作 `library`。
 
@@ -479,17 +480,18 @@ harbor.setLibrary({
 });
 ```
 
-数量上限：分组 8 个，每个分组里的筛选 24 个。不用分组、直接给 `filters` 时最多 12 个。排序 8 个。一页卡片 50 张。
+数量上限：分组 8 个，每个分组里的筛选 24 个。不用分组、直接给 `filters` 时最多 12 个。排序 8 个。一页卡片不限张数。
 
 筛选和排序的 id 匹配 `^[a-zA-Z0-9_-]{1,32}$`，标签最长 24。`section` 最长 8，用来把同一组里的筛选项分成多行，例如「榜单」「地区」。空字符串表示不写行名。筛选 id 不能重复。
 
-写了 `groups` 就用分组，顶层的 `filters` 会被忽略。分组显示成一排页签；页签里再按 `section` 分行。没有分组、只有 `filters` 时，是一排按钮。
+写了 `groups` 就用分组，顶层的 `filters` 会被忽略。分组显示成一排页签；页签里再按 `section` 分行。没有分组、只有 `filters` 时，是一排按钮。分组可以写 `searchable: false`，打开这一组时不显示搜索框。不写就是显示。分组还可以写 `search`，规则和筛选 id 一样。相同的 `search` 共用一个搜索框和一份关键字，不同的各自一份。
 
-卡片 `id` 匹配 `^[\w.-]{1,80}$`，不能重复。`title` 最长 80。`rating` 和 `badge` 最长 8。`year` 可以是数字，也可以是四位字符串，范围 1888–2100，否则当作没有年份。
+卡片 `id` 匹配 `^[\w.-]{1,80}$`，不能重复。`title` 和 `subtitle` 最长 80。`rating` 最长 8。`badge` 可以是一个字符串，也可以是字符串数组，最多 4 条，每条最长 8。空的和重复的丢掉，多出来的丢掉。`year` 可以是数字，也可以是四位字符串，范围 1888–2100，否则当作没有年份。
 
 每张卡自己决定点开后去哪。Harbor 不会因为你填了 `libraryItemId` 就打开媒体库：
 
 - `open` 是 `"library"`，并且 `libraryItemId` 是合法 id：单击打开媒体库里那一条的详情。卡片仍用插件提供的海报和标题。播放按钮会播放媒体库里的文件。右键里的「插件详情」打开这个插件自己的详情，用来看相册和分集，详情上的播放按钮也播放这条媒体库文件。
+- `open` 是 `"none"`：单击和右键里的「查看详情」都不会打开详情。播放按钮和标记还在。
 - 其他情况，包括写了 `"library"` 但没有合法 id：打开这个插件的详情页，Harbor 再来调 `getDetail`。
 
 `playable` 只有严格等于 `false` 才表示这条没有插件自己的播放地址。这时卡片上不显示播放按钮，右键里也没有「播放」。标记仍然可以选择想看、在看或看过。不写时和以前一样。已经对上媒体库的卡片不受这个字段影响，播放按钮仍然播放媒体库文件。
@@ -504,12 +506,12 @@ harbor.setLibrary({
 
 工具栏只在你声明了对应能力时出现：
 
-- 有 `sorts` 才有排序。`sortOrder` 不写就是 `desc`。用户一切换，Harbor 就发 `sort`。Harbor 不替你重排，你自己决定要不要重新请求。
-- `searchable: true` 才有搜索框。
+- 有 `sorts` 才有排序。`sortOrder` 不写就是 `desc`。用户一切换，Harbor 发 `filter`，`sortId` 和 `order` 是新的排序，`page` 回到 1。Harbor 不替你重排，你自己决定要不要重新请求。
+- `searchable: true` 才有搜索框。没写 `search` 的分组跟着 `searchScope`：不写是 `shared`，这些分组共用一个关键字，换组不清空；写成 `group` 时，每个没写 `search` 的分组记住自己的关键字。写了 `search` 的分组按这个名字分组，可以让其中两组共用、另一组单独一份。换到不显示搜索框的分组时，这次 `filter` 里的 `query` 是空字符串。输入停大约 300 毫秒后也发 `filter`，`page` 回到 1。
 - `views` 里至少两种才有视图切换。只能是 `poster`、`thumb`、`list`。横图用 `backdrop`；没有横图就在宽卡片里用 `poster`。
-- `pageSize` 大于 0，并且当前不是第 1 页，或者 `hasMore` 为 true，才有翻页。`page` 最大 500，`pageSize` 最大 50，`total` 最大 1000000。不写 `hasMore` 时，Harbor 用 `total > page * pageSize` 来判断还有没有下一页。
+- `pageSize` 大于 0，并且当前不是第 1 页，或者 `hasMore` 为 true，才有翻页。用户翻页时 Harbor 发 `filter`，`page` 是目标页，其余字段仍是当前筛选、分组、关键字和排序。`page`、`pageSize` 和 `total` 不设上限，只要是有限的非负整数。不写 `hasMore` 时，Harbor 用 `total > page * pageSize` 来判断还有没有下一页。
 
-评分在海报左下角。年份在标题下面。`badge` 在右上角。`open` 为 `library` 时，左上角有「媒体库」。卡片海报右下角有标记，用来选择想看、在看或看过。没有海报时是空占位；还能播放时，鼠标放上去仍然有播放按钮。
+评分在海报左下角。海报和横图的标题下面是年份。`subtitle` 只在列表里显示，写了就占标题下面那一行，没写才显示年份。`badge` 在右上角，多条时从上往下排。`open` 为 `library` 时，左上角有「媒体库」。卡片海报右下角有标记，用来选择想看、在看或看过。没有海报时是空占位；还能播放时，鼠标放上去仍然有播放按钮。
 
 ## 右键
 
@@ -623,7 +625,7 @@ harbor.setAlerts([
 - 传入 `[]` 会清掉这个插件的提醒。不是数组的整次调用忽略，界面保持上一次的名单。
 - 没有 `ui.page` 时，这次调用被忽略。
 
-侧栏里，这个插件的名字旁边会显示条数。插件没有侧栏入口时，没有这个数字。打开插件列表时，这些提醒排在标题下面；如果同时有即将更新，追更提醒排在它后面。
+侧栏里，这个插件的名字旁边会显示条数。插件没有侧栏入口时，没有这个数字。打开插件列表时，这些提醒排在标题下面；如果同时有即将更新，追更提醒排在它后面。插件列表上的追更提醒默认折叠，点标题展开，标题旁边是条数。
 
 ## 即将更新
 
@@ -640,11 +642,11 @@ harbor.setCalendar([
 
 多出来的是 `when`，最长 40，原样显示给用户。以 `YYYY-MM-DD` 开头的，按这个日期从近到远排，所以 `2026-12-18` 会排在 `2026-12-25` 前面，后面还可以再写字，例如 `2026-12-18 更新`。不是这种开头的，例如「档期待定」或「12月18日」，保持你原来的先后，并且整组排在有日期的条目后面。
 
-首页上，全部插件的即将更新先排在一起，每一节的标题是插件名加上「即将更新」，然后才是各插件的首页那一行。有首页大图时，这几节排在大图下面、首页那一行上面。用户关掉「显示在首页」时，卡片那一行会隐藏，这份即将更新仍然显示。打开这个插件的列表时，标题下面先是「即将更新」，再是追更提醒。脚本启动时调用一次。收到 `home` 时可以再交一份新的。
+首页上，全部插件的即将更新先排在一起，每一节的标题是插件名加上「即将更新」，然后才是各插件的首页那一行。有首页大图时，这几节排在大图下面、首页那一行上面。用户关掉「显示在首页」时，卡片那一行会隐藏，这份即将更新仍然显示。打开这个插件的列表时，标题下面先是「即将更新」，再是追更提醒。首页和插件列表上的即将更新默认折叠，点标题展开，标题旁边是条数。脚本启动时调用一次。收到 `home` 时可以再交一份新的。
 
 ## 搜索
 
-需要 `ui.page`。`register` 里写了 `search.title` 之后，用户在 Harbor 的搜索框输入至少 2 个字时，Harbor 调用 `search`。没写 `search.title` 的插件不会被调用。这和插件列表里的搜索框不是一回事，列表搜索框发的是 `search` 事件。
+需要 `ui.page`。`register` 里写了 `search.title` 之后，用户在 Harbor 的搜索框输入至少 2 个字时，Harbor 调用 `search`。没写 `search.title` 的插件不会被调用。这和插件列表里的搜索框不是一回事，列表搜索框发的是 `filter`。
 
 ```js
 harbor.register({
@@ -697,7 +699,7 @@ harbor.on("detail", (payload) => {
 
 用户打开详情时 Harbor 先发 `detail`。插件应在这次事件里调用 `setDetail`。后一次调用覆盖这个插件上一次的块。别的插件各自有自己的一块，按插件启用后的登记顺序往下排。
 
-这块换不了标题栏、海报、播放按钮、演职员、分季、章节和「相似内容」。单集详情也会发 `detail`，也可以放这块内容；标题栏的「更多操作」点了同样收到 `detailAction`。专辑、艺人、播放列表和人物页没有这个按钮，也不会发 `detail`。
+这块换不了标题栏、海报、播放按钮、演职员、分季、章节和「相似内容」。单集详情也会发 `detail`，也可以放这块内容；点详情上的插件按钮同样收到 `detailAction`。专辑、艺人、播放列表和人物页没有这些按钮，也不会发 `detail`。
 
 ## 设置
 
@@ -775,6 +777,8 @@ harbor.on("settings", async (payload) => {
 - `url` 的规则和 `httpGet` 相同。保存过的地址可以是内网 IPv4、`127.0.0.1` 或 `localhost`，并带端口。没保存过的 IP 仍然拒绝。
 - `body` 是字符串，可省略，最长 16000。有正文且没写 `Content-Type` 时，Harbor 设成 `application/json`。
 - `responseType`、`includeHeaders`、`timeoutMs`、请求头、跳转、5MB 和状态码，都和 `httpGet` 一样。
+
+`httpPut` 需要 `http.put`，参数和 `httpPost` 相同。`httpDelete` 需要 `http.delete`，参数也相同；不写 `body` 就是空正文。
 
 ```js
 const text = await harbor.call("httpPost", {
@@ -871,13 +875,8 @@ harbor.on("show", (payload) => {
 });
 
 harbor.on("filter", (payload) => {
-  page = 1;
-  void load(payload && payload.id);
-});
-
-harbor.on("page", (payload) => {
   page = payload && payload.page > 1 ? payload.page : 1;
-  void load("hot");
+  void load(payload && payload.id);
 });
 
 harbor.register({
