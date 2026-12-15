@@ -337,13 +337,13 @@ return {
 | 事件 | 什么时候 | 内容 |
 | --- | --- | --- |
 | `show` | 打开插件列表，或插件配置弹窗出现时 | `{ slot: "page" }` 或 `{ slot: "settings" }` |
-| `filter` | 用户点了筛选、换了分组、在列表搜索框里停了大约 300 毫秒、改了排序，或翻了页 | `{ id, groupId, query, sortId, order, page }`。`id` 是当前筛选，换组时用那一组的第一个筛选。`groupId` 是这个筛选项所在的分组，没有分组时是空字符串。`query` 是关键字，这一组不显示搜索框时是空字符串。`sortId` 是当前排序，没有排序时是空字符串。`order` 是 `asc` 或 `desc`。筛选、搜索和排序时 `page` 是 1，翻页时是目标页 |
+| `filter` | 用户点了筛选、换了分组、在列表搜索框里停了大约 300 毫秒、改了排序，或翻了页 | `{ id, ids, groupId, query, sortId, order, page, reason }`。`id` 是这次点中的筛选，换组时用那一组的第一个筛选。`ids` 是当前选中的全部筛选。分组没写 `pick` 时，`ids` 只有这一个。`groupId` 是这个筛选项所在的分组，没有分组时是空字符串。`query` 是关键字，这一组不显示搜索框时是空字符串。`sortId` 是当前排序，没有排序时是空字符串。`order` 是 `asc` 或 `desc`。筛选、搜索和排序时 `page` 是 1，翻页时是目标页。`reason` 说明这次为什么触发：`filter` 是点了筛选项，`group` 是换了分组，`search` 是搜索框停了大约 300 毫秒，`sort` 是改了排序，`page` 是翻页 |
 | `source` | 用户在列表顶部换了来源 | `{ id }`。见 `sourceSwitcher` |
 | `view` | 切换海报、横图、列表 | `{ id }`：`poster`、`thumb` 或 `list` |
 | `home` | 应用打开大约 20 秒后，以及之后大约每 15 分钟 | `{}`。用来刷新首页那一行。只发给有 `ui.page` 的插件 |
 | `detail` | 打开媒体库里一部电影、剧集或单集的详情 | `{ item }`，条目见上面的字段。只发给有 `ui.detail` 的插件 |
-| `detailAction` | 用户点了详情页上的插件按钮 | `{ actionId, item }`。媒体库详情上 `item` 是媒体库条目，插件自己的详情上 `item` 是插件条目 |
-| `cardMenu` | 用户点了右键里的插件项 | `{ actionId, item }` |
+| `detailAction` | 用户点了详情页上的插件按钮 | `{ actionId, item, values? }`。媒体库详情上 `item` 是媒体库条目，插件自己的详情上 `item` 是插件条目。这项写了 `form` 时，用户确定后才发，`values` 是表单字段。没写 `form` 时点了就发，没有 `values` |
+| `cardMenu` | 用户点了右键里的插件项 | `{ actionId, item, values? }`。规则和 `detailAction` 一样。写了 `form` 时先弹表单，确定后 `values` 才带上；没写则点了直接发 |
 | `settings` | 用户提交了设置 | `{ values }`，键是字段 id |
 | `playback` | 播放开始、暂停或结束 | `{ phase, positionSec, item, pluginId? }`。`phase` 是 `start`、`pause` 或 `end`。媒体库播放没有 `pluginId`。插件自己的地址播放时带 `pluginId`，`item.id` 是这个插件给出的卡片或分集 id |
 
@@ -418,6 +418,29 @@ harbor.register({
 
 每个插件最多 4 个按钮，两种作用域加在一起算。点一个按钮不会自己打开页面，也不会改 Harbor 的播放和收藏。插件收到 `detailAction` 之后自己决定下一步，例如用 `openUrl` 打开网页或外部播放器。`actionId` 就是登记时的 `id`。
 
+`detailActions` 和 `cardMenu` 都可以写 `form`。没写，或者写了但没有合法字段，点了就直接发事件，内容里没有 `values`。写了合法字段时，Harbor 先弹出这张表单，标题用这项的 `label`。用户点「取消」或关掉弹窗，不发事件。点「确定」才发，`values` 里有全部字段的当前值。字段规则和设置表单一样，见「设置」。`origin` 在这里只作为这一次提交的字符串，不会记成插件可访问的主机。Harbor 不保存这些值。
+
+```js
+cardMenu: [
+  { id: "open", label: "在片单打开" },
+  {
+    id: "note",
+    label: "写备注",
+    form: {
+      description: "记在这条上",
+      fields: [{ id: "text", type: "text", label: "备注", value: "" }],
+    },
+  },
+],
+```
+
+```js
+harbor.on("cardMenu", (payload) => {
+  if (!payload || payload.actionId !== "note") return;
+  const text = payload.values && payload.values.text;
+});
+```
+
 `cardMenu` 也用同一个 `scope`，不写时当作 `library`。
 
 - `library`：出现在 Harbor 媒体库卡片的右键里，接在 Harbor 自己的播放、详情、收藏后面。
@@ -482,7 +505,7 @@ harbor.setLibrary({
 
 数量上限：分组 8 个，每个分组里的筛选 24 个。不用分组、直接给 `filters` 时最多 12 个。排序 8 个。一页卡片不限张数。
 
-筛选和排序的 id 匹配 `^[a-zA-Z0-9_-]{1,32}$`，标签最长 24。`section` 最长 8，用来把同一组里的筛选项分成多行，例如「榜单」「地区」。空字符串表示不写行名。筛选 id 不能重复。
+筛选和排序的 id 匹配 `^[a-zA-Z0-9_-]{1,32}$`，标签最长 24。`section` 最长 8，用来把同一组里的筛选项分成多行，例如「榜单」「地区」。空字符串表示不写行名。筛选 id 不能重复。分组可以写 `pick: "section"`。这时每一行各自记住一个选中项，点另一行不会清掉这一行。再点一次已经亮着的筛选会取消，一行里可以一个都不选，整组也可以一个都不选。不写 `pick` 时，整组同时只亮一个，再点一次同样会取消。选中之后用 `activeFilterIds` 把这些 id 发回来，顺序按行排列，一个都没有时写成 `[]`。`activeFilterId` 写成空字符串表示没有选中；不写这个字段时仍用第一个筛选。没有选中项时再写 `activeGroupId`，否则会回到第一组。Harbor 用这些字段决定哪些按钮亮着。
 
 写了 `groups` 就用分组，顶层的 `filters` 会被忽略。分组显示成一排页签；页签里再按 `section` 分行。没有分组、只有 `filters` 时，是一排按钮。分组可以写 `searchable: false`，打开这一组时不显示搜索框。不写就是显示。分组还可以写 `search`，规则和筛选 id 一样。相同的 `search` 共用一个搜索框和一份关键字，不同的各自一份。
 
@@ -498,7 +521,7 @@ harbor.setLibrary({
 
 还可以只给 `itemIds: ["媒体库id"]`，不给 `items`。每个合法 id 会变成一张卡片，点击打开媒体库详情。新插件用 `items`，把 `open` 写清楚。
 
-`status` 是 `loading`、`ready` 或 `error`，不写就是 `ready`。`error` 最长 200。`loading` 且还没有卡片时是骨架屏。`error` 显示「没有内容」。`ready` 但没有卡片时，有搜索词显示「没有找到相关条目」，否则显示「没有可打开的条目」。
+`status` 是 `loading`、`ready` 或 `error`，不写就是 `ready`。`error` 最长 200。`loading` 时插件页面盖一层加载动画，筛选、搜索、排序、翻页和卡片都不能点。左侧导航不受影响，可以切走。还没有卡片时，这层下面仍是骨架屏。`error` 显示「没有内容」。`ready` 但没有卡片时，有搜索词显示「没有找到相关条目」，否则显示「没有可打开的条目」。
 
 `error` 时可以再写 `action: "settings"`。这时「没有内容」下面有「打开设置」，点开的是这个插件自己的设置。其他状态写了 `action` 会被丢掉。
 
@@ -506,10 +529,10 @@ harbor.setLibrary({
 
 工具栏只在你声明了对应能力时出现：
 
-- 有 `sorts` 才有排序。`sortOrder` 不写就是 `desc`。用户一切换，Harbor 发 `filter`，`sortId` 和 `order` 是新的排序，`page` 回到 1。Harbor 不替你重排，你自己决定要不要重新请求。
-- `searchable: true` 才有搜索框。没写 `search` 的分组跟着 `searchScope`：不写是 `shared`，这些分组共用一个关键字，换组不清空；写成 `group` 时，每个没写 `search` 的分组记住自己的关键字。写了 `search` 的分组按这个名字分组，可以让其中两组共用、另一组单独一份。换到不显示搜索框的分组时，这次 `filter` 里的 `query` 是空字符串。输入停大约 300 毫秒后也发 `filter`，`page` 回到 1。
+- 有 `sorts` 才有排序。`sortOrder` 不写就是 `desc`。用户一切换，Harbor 发 `filter`，`reason` 是 `sort`，`sortId` 和 `order` 是新的排序，`page` 回到 1。Harbor 不替你重排，你自己决定要不要重新请求。
+- `searchable: true` 才有搜索框。没写 `search` 的分组跟着 `searchScope`：不写是 `shared`，这些分组共用一个关键字，换组不清空；写成 `group` 时，每个没写 `search` 的分组记住自己的关键字。写了 `search` 的分组按这个名字分组，可以让其中两组共用、另一组单独一份。换到不显示搜索框的分组时，这次 `filter` 里的 `query` 是空字符串。输入停大约 300 毫秒后也发 `filter`，`reason` 是 `search`，`page` 回到 1。
 - `views` 里至少两种才有视图切换。只能是 `poster`、`thumb`、`list`。横图用 `backdrop`；没有横图就在宽卡片里用 `poster`。
-- `pageSize` 大于 0，并且当前不是第 1 页，或者 `hasMore` 为 true，才有翻页。用户翻页时 Harbor 发 `filter`，`page` 是目标页，其余字段仍是当前筛选、分组、关键字和排序。`page`、`pageSize` 和 `total` 不设上限，只要是有限的非负整数。不写 `hasMore` 时，Harbor 用 `total > page * pageSize` 来判断还有没有下一页。
+- `pageSize` 大于 0，并且能算出多于 1 页，或者当前不是第 1 页，或者 `hasMore` 为 true，才有翻页。写了 `total` 并且总页数大于 1 时，显示页码按钮，也可以输入页码后跳转。没有 `total` 时仍是上一页和下一页。用户翻页时 Harbor 发 `filter`，`reason` 是 `page`，`page` 是目标页，其余字段仍是当前筛选、分组、关键字和排序。点筛选项时 `reason` 是 `filter`，换分组时是 `group`。`page`、`pageSize` 和 `total` 不设上限，只要是有限的非负整数。不写 `hasMore` 时，Harbor 用 `total > page * pageSize` 来判断还有没有下一页。
 
 评分在海报左下角。海报和横图的标题下面是年份。`subtitle` 只在列表里显示，写了就占标题下面那一行，没写才显示年份。`badge` 在右上角，多条时从上往下排。`open` 为 `library` 时，左上角有「媒体库」。卡片海报右下角有标记，用来选择想看、在看或看过。没有海报时是空占位；还能播放时，鼠标放上去仍然有播放按钮。
 
