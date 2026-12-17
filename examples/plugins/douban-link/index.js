@@ -3,6 +3,7 @@ const GROUPS = [
     id: "movie",
     label: "电影",
     type: "movie",
+    pick: "section",
     charts: [
       { id: "hot", tag: "热门", label: "热门", section: "榜单" },
       { id: "latest", tag: "最新", label: "最新", section: "榜单" },
@@ -28,6 +29,7 @@ const GROUPS = [
     id: "tv",
     label: "剧集",
     type: "tv",
+    pick: "section",
     charts: [
       { id: "tv-hot", tag: "热门", label: "热门", section: "榜单" },
       { id: "tv-cn", tag: "国产剧", label: "国产剧", section: "地区" },
@@ -58,13 +60,21 @@ const GROUPS = [
   },
 ];
 
-function findChart(id) {
-  for (const group of GROUPS) {
-    const chart = group.charts.find((entry) => entry.id === id);
-    if (chart) return { ...chart, type: group.type };
+function selectionOf(ids, nextGroupId) {
+  const hinted = GROUPS.find((item) => item.id === nextGroupId);
+  const owner = GROUPS.find((item) => item.charts.some((chart) => ids.includes(chart.id)));
+  const group = hinted || owner || GROUPS.find((item) => item.id === groupId) || GROUPS[0];
+  const charts = [];
+  const seen = new Set();
+  for (const id of ids) {
+    const chart = group.charts.find((item) => item.id === id);
+    if (!chart) continue;
+    const section = chart.section || "";
+    if (seen.has(section)) continue;
+    seen.add(section);
+    charts.push(chart);
   }
-  const first = GROUPS[0];
-  return { ...first.charts[0], type: first.type };
+  return { group, charts };
 }
 
 const SORTS = [
@@ -76,7 +86,8 @@ const VIEWS = ["poster", "thumb", "list"];
 const PAGE_SIZE = 20;
 
 let slot = "page";
-let chartId = "hot";
+let groupId = "movie";
+let chartIds = ["hot"];
 let sortId = "recommend";
 let sortOrder = "desc";
 let query = "";
@@ -168,13 +179,16 @@ function publish() {
     groups: GROUPS.map((group) => ({
       id: group.id,
       label: group.label,
+      ...(group.pick ? { pick: group.pick } : {}),
       filters: group.charts.map((chart) => ({
         id: chart.id,
         label: chart.label,
         section: chart.section || "",
       })),
     })),
-    activeFilterId: chartId,
+    activeGroupId: groupId,
+    activeFilterId: chartIds[chartIds.length - 1] || "",
+    activeFilterIds: chartIds,
     sorts: SORTS,
     activeSortId: sortId,
     sortOrder,
@@ -276,9 +290,25 @@ async function fillBackdrops(gen) {
   publish();
 }
 
-async function loadChart(id) {
-  const chart = findChart(id);
-  chartId = chart.id;
+function subjectFromRecommend(item) {
+  if (!item || item.id == null) return null;
+  const pic = item.pic || {};
+  const rating = item.rating || {};
+  return {
+    id: String(item.id),
+    title: item.title,
+    cover: pic.normal || pic.large || item.cover || "",
+    rate: rating.value != null ? rating.value : item.rate,
+    year: item.year,
+  };
+}
+
+async function loadChart(ids, nextGroupId) {
+  const selected = selectionOf(Array.isArray(ids) ? ids : [ids], nextGroupId);
+  groupId = selected.group.id;
+  const charts = selected.charts;
+  chartIds = charts.map((chart) => chart.id);
+  const chart = charts[0];
   const gen = ++requestGen;
   status = "loading";
   errorText = "";
@@ -301,24 +331,43 @@ async function loadChart(id) {
       rows = items.map(rowFromSearch).filter(Boolean);
       hasMore = start + rows.length < total;
     } else {
-      const text = await harbor.call("httpGet", {
-        url:
-          "https://movie.douban.com/j/search_subjects?type=" +
-          (chart.type === "tv" ? "tv" : "movie") +
-          "&sort=" +
-          encodeURIComponent(sortId) +
-          "&page_limit=" +
-          PAGE_SIZE +
-          "&page_start=" +
-          start +
-          "&tag=" +
-          encodeURIComponent(chart.tag),
-      });
+      const kind = selected.group.type === "tv" ? "tv" : "movie";
+      const tags = charts.map((item) => item.tag);
+      const text = tags.length === 1
+        ? await harbor.call("httpGet", {
+          url:
+            "https://movie.douban.com/j/search_subjects?type=" +
+            kind +
+            "&sort=" +
+            encodeURIComponent(sortId) +
+            "&page_limit=" +
+            PAGE_SIZE +
+            "&page_start=" +
+            start +
+            "&tag=" +
+            encodeURIComponent(chart.tag),
+        })
+        : await harbor.call("httpGet", {
+          url:
+            "https://m.douban.com/rexxar/api/v2/" +
+            kind +
+            "/recommend?refresh=0&start=" +
+            start +
+            "&count=" +
+            PAGE_SIZE +
+            "&uncollect=false" +
+            (tags.length > 0 ? "&tags=" + encodeURIComponent(tags.join(",")) : ""),
+          headers: { Referer: "https://movie.douban.com/explore" },
+        });
       const data = JSON.parse(text);
-      const subjects = Array.isArray(data.subjects) ? data.subjects : [];
-      total = 0;
-      rows = subjects.map((subject) => rowFromSubject(subject, chart.type)).filter(Boolean);
-      hasMore = subjects.length === PAGE_SIZE;
+      const subjects = Array.isArray(data.subjects)
+        ? data.subjects
+        : Array.isArray(data.items)
+          ? data.items.map(subjectFromRecommend).filter(Boolean)
+          : [];
+      total = Number(data.total) || 0;
+      rows = subjects.map((subject) => rowFromSubject(subject, kind)).filter(Boolean);
+      hasMore = total > 0 ? start + rows.length < total : subjects.length === PAGE_SIZE;
     }
     if (sortOrder === "asc") rows.reverse();
     status = "ready";
@@ -364,7 +413,7 @@ function publishSettings() {
     description:
       "先选电影、剧集、综艺、动画或纪录片，再选里面的榜单。可以搜索、按推荐、最新或评分排序，也能翻页。横图用预告片封面。库里有的打开媒体库详情，没有的再向豆瓣要这一条的简介。",
     notice:
-      "订阅地址只填协议、主机和端口，例如 http://192.168.1.10:3001。保存之后，卡片和详情里的「订阅」才会发到这个地址。剧集先订阅第 1 季。",
+      "订阅地址只填协议、主机和端口，例如 http://192.168.1.10:3001。保存之后，卡片和详情里的「订阅」才会发到这个地址。",
     fields: [
       {
         id: "subscribeOrigin",
@@ -643,6 +692,85 @@ harbor.handle("search", async (payload) => {
   };
 });
 
+const QUALITY = {
+  all: "",
+  bluray_raw: "Blu-?Ray.+VC-?1|Blu-?Ray.+AVC|UHD.+blu-?ray.+HEVC|MiniBD",
+  remux: "Remux",
+  bluray: "Blu-?Ray",
+  uhd: "UHD|UltraHD",
+  webdl: "WEB-?DL|WEB-?RIP",
+  hdtv: "HDTV",
+  h265: "[Hx].?265|HEVC",
+  h264: "[Hx].?264|AVC",
+};
+const RESOLUTION = {
+  all: "",
+  "4k": "4K|2160p|x2160",
+  "1080p": "1080[pi]|x1080",
+  "720p": "720[pi]|x720",
+};
+const EFFECT = {
+  all: "",
+  dv: "Dolby[\\s.]+Vision|DOVI|[\\s.]+DV[\\s.]+",
+  atmos: "Dolby[\\s.]*\\+?Atmos|Atmos",
+  hdr: "[\\s.]+HDR[\\s.]+|HDR10|HDR10\\+",
+  sdr: "[\\s.]+SDR[\\s.]+",
+};
+
+const subscribeForm = {
+  description: "按 MoviePilot 的订阅参数提交。剧集使用季号，电影不带季号。",
+  notice: "质量、分辨率和特效选「全部」时不额外限制。站点、下载器和保存目录沿用 MoviePilot 的默认订阅配置。",
+  fields: [
+    { id: "season", type: "slider", label: "季", min: 0, max: 100, step: 1, value: 1 },
+    { id: "keyword", type: "text", label: "搜索词", placeholder: "可留空", value: "" },
+    { id: "include", type: "text", label: "包含", placeholder: "可留空", value: "" },
+    { id: "exclude", type: "text", label: "排除", placeholder: "可留空", value: "" },
+    {
+      id: "quality",
+      type: "select",
+      label: "质量",
+      value: "all",
+      options: [
+        { id: "all", label: "全部" },
+        { id: "bluray_raw", label: "蓝光原盘" },
+        { id: "remux", label: "Remux" },
+        { id: "bluray", label: "BluRay" },
+        { id: "uhd", label: "UHD" },
+        { id: "webdl", label: "WEB-DL" },
+        { id: "hdtv", label: "HDTV" },
+        { id: "h265", label: "H265" },
+        { id: "h264", label: "H264" },
+      ],
+    },
+    {
+      id: "resolution",
+      type: "select",
+      label: "分辨率",
+      value: "all",
+      options: [
+        { id: "all", label: "全部" },
+        { id: "4k", label: "4K" },
+        { id: "1080p", label: "1080p" },
+        { id: "720p", label: "720p" },
+      ],
+    },
+    {
+      id: "effect",
+      type: "select",
+      label: "特效",
+      value: "all",
+      options: [
+        { id: "all", label: "全部" },
+        { id: "dv", label: "杜比视界" },
+        { id: "atmos", label: "杜比全景声" },
+        { id: "hdr", label: "HDR" },
+        { id: "sdr", label: "SDR" },
+      ],
+    },
+    { id: "best_version", type: "toggle", label: "洗版", value: false },
+  ],
+};
+
 harbor.register({
   sidebar: { label: "豆瓣", icon: "clapperboard" },
   page: { title: "豆瓣" },
@@ -650,11 +778,11 @@ harbor.register({
   settings: { title: "豆瓣" },
   detailActions: [
     { id: "search", label: "在豆瓣搜索" },
-    { id: "subscribe", label: "订阅", scope: "plugin" },
+    { id: "subscribe", label: "订阅", scope: "plugin", form: subscribeForm },
   ],
   cardMenu: [
     { id: "search", label: "在豆瓣搜索" },
-    { id: "subscribe", label: "订阅", scope: "plugin" },
+    { id: "subscribe", label: "订阅", scope: "plugin", form: subscribeForm },
   ],
 });
 
@@ -674,36 +802,31 @@ harbor.on("cardMenu", (payload) => {
 });
 harbor.on("filter", (payload) => {
   const id = payload && typeof payload.id === "string" ? payload.id : "";
-  if (!id) return;
-  if (id === chartId && !query && page === 1 && status !== "error") return;
-  query = "";
-  page = 1;
-  void loadChart(id);
-});
-harbor.on("sort", (payload) => {
-  const id = payload && typeof payload.id === "string" ? payload.id : "";
-  const order = payload && payload.order === "asc" ? "asc" : "desc";
-  if (!SORTS.some((item) => item.id === id)) return;
-  if (id === sortId && order === sortOrder && status !== "error") return;
-  sortId = id;
-  sortOrder = order;
-  page = 1;
-  void loadChart(chartId);
-});
-harbor.on("search", (payload) => {
-  const next = payload && typeof payload.query === "string" ? payload.query.trim().slice(0, 80) : "";
-  if (next === query && status !== "error") return;
-  query = next;
-  page = 1;
-  void loadChart(chartId);
-});
-harbor.on("page", (payload) => {
-  const next = Number(payload && payload.page);
-  if (!Number.isFinite(next)) return;
-  const value = Math.max(1, Math.floor(next));
-  if (value === page && status !== "error") return;
-  page = value;
-  void loadChart(chartId);
+  const nextGroupId = payload && typeof payload.groupId === "string" ? payload.groupId : groupId;
+  const rawIds = payload && Array.isArray(payload.ids)
+    ? payload.ids.filter((item) => typeof item === "string")
+    : (id ? [id] : []);
+  const nextIds = selectionOf(rawIds, nextGroupId).charts.map((chart) => chart.id);
+  const nextQuery = payload && typeof payload.query === "string" ? payload.query.trim().slice(0, 80) : "";
+  const nextSort = payload && typeof payload.sortId === "string" && SORTS.some((item) => item.id === payload.sortId)
+    ? payload.sortId
+    : sortId;
+  const nextOrder = payload && payload.order === "asc" ? "asc" : "desc";
+  const nextPage = payload && typeof payload.page === "number" ? Math.max(1, Math.floor(payload.page)) : 1;
+  if (nextIds.join("\n") !== chartIds.join("\n")) {
+    query = "";
+    sortId = nextSort;
+    sortOrder = nextOrder;
+    page = 1;
+    void loadChart(nextIds, nextGroupId);
+    return;
+  }
+  if (nextQuery === query && nextSort === sortId && nextOrder === sortOrder && nextPage === page && status !== "error") return;
+  query = nextQuery;
+  sortId = nextSort;
+  sortOrder = nextOrder;
+  page = nextPage;
+  void loadChart(chartIds);
 });
 harbor.on("view", (payload) => {
   const id = payload && payload.id;
@@ -802,7 +925,7 @@ harbor.on("show", (payload) => {
     void publishHome();
     return;
   }
-  if (status === "idle") void loadChart(chartId);
+  if (status === "idle") void loadChart(chartIds);
   else publish();
 });
 harbor.on("detail", (payload) => {
@@ -827,6 +950,46 @@ async function kindOf(id) {
   return kind;
 }
 
+function formText(values, id) {
+  const value = values && values[id];
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function subscribeBody(item, id, name, kind, values) {
+  const body = {
+    name,
+    year: item.year ? String(item.year) : "",
+    type: kind === "tv" ? "电视剧" : "电影",
+    doubanid: id,
+    media_source: "douban",
+    media_id: id,
+    best_version: values && values.best_version === true ? 1 : 0,
+  };
+  if (kind === "tv") {
+    const raw = values && typeof values.season === "number" ? values.season : 1;
+    body.season = Math.min(100, Math.max(0, Math.round(raw)));
+  }
+  const keyword = formText(values, "keyword");
+  const include = formText(values, "include");
+  const exclude = formText(values, "exclude");
+  if (keyword) body.keyword = keyword;
+  if (include) body.include = include;
+  if (exclude) body.exclude = exclude;
+  const quality = QUALITY[formText(values, "quality")] || "";
+  const resolution = RESOLUTION[formText(values, "resolution")] || "";
+  const effect = EFFECT[formText(values, "effect")] || "";
+  if (quality) body.quality = quality;
+  if (resolution) body.resolution = resolution;
+  if (effect) body.effect = effect;
+  return body;
+}
+
+function subscribeDone(kind, body) {
+  if (kind !== "tv") return body.best_version === 1 ? "已提交洗版订阅" : "已提交订阅";
+  const season = "第 " + body.season + " 季";
+  return body.best_version === 1 ? "已提交洗版订阅，" + season : "已提交订阅，" + season;
+}
+
 async function subscribe(payload) {
   try {
     if (!payload || !payload.item) return;
@@ -848,13 +1011,8 @@ async function subscribe(payload) {
       return;
     }
     const kind = await kindOf(id);
-    const body = {
-      name,
-      year: item.year ? String(item.year) : "",
-      type: kind === "tv" ? "电视剧" : "电影",
-      doubanid: id,
-    };
-    if (kind === "tv") body.season = 1;
+    const values = payload.values && typeof payload.values === "object" ? payload.values : {};
+    const body = subscribeBody(item, id, name, kind, values);
     const text = await harbor.call("httpPost", {
       url: origin + "/api/v1/subscribe/",
       headers: { "X-API-KEY": key, "Content-Type": "application/json" },
@@ -871,10 +1029,8 @@ async function subscribe(payload) {
       await harbor.call("notify", { message: message.slice(0, 80), level: "error" });
       return;
     }
-    await harbor.call("notify", {
-      message: kind === "tv" ? "已提交订阅，剧集先订阅第 1 季" : "已提交订阅",
-      level: "success",
-    });
+    const done = subscribeDone(kind, body);
+    await harbor.call("notify", { message: done.slice(0, 80), level: "success" });
   } catch (error) {
     const message = error instanceof Error ? error.message : "订阅没有成功";
     await harbor.call("notify", { message: String(message).slice(0, 80), level: "error" });
@@ -895,4 +1051,4 @@ harbor.on("settings", async (payload) => {
 
 void configReady.then(() => publishSettings());
 void publishHome();
-void loadChart(chartId);
+void loadChart(chartIds);
