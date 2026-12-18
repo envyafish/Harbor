@@ -27,6 +27,10 @@ Harbor 可以安装本地前端插件。插件是一个文件夹，里面有一�
 
 更新会留下开关、插件自己保存的数据、本地的想看 / 在看 / 看过，以及用户在设置里保存过的地址。移除插件会删掉它保存的数据，也会清掉这些标记，并忘掉这个文件夹或链接。
 
+插件页有「已安装」「插件市场」和「管理市场」三个页签。官方市场是 `envyafish/Harbor-Plugin-Market`，不能移除。在「管理市场」里还可以再加最多 8 个市场：GitHub 仓库写成 `owner/repo`，或粘贴仓库页面，例如 `https://github.com/owner/repo`。Harbor 读取仓库根目录的 `catalog.json`，先看 `main`，没有再看 `master`。也可以直接填这份清单的 https 地址。打开插件页时读取各市场。某个市场打不开，只这一份失败。
+
+市场清单里每一条有 `id`、`name`、`version`、`author`、`description`、`path`。`path` 是仓库里的插件文件夹。安装时只下载这个文件夹的 `manifest.json` 和入口脚本。这几项必须和清单一致，`author` 不能空，否则不安装。同一个 `id` 已经装过时，只有市场版本更高才覆盖。装完默认关闭。已安装的插件如果来自这个市场，版本更高时卡片上标「可更新」。没有记下安装来源、而某个市场里有同一个 id 且版本更高时，也标「可更新」，之后就从这份市场更新。从文件夹或单条链接安装的插件，仍按原来的来源更新。
+
 ## 文件夹
 
 ```text
@@ -43,6 +47,7 @@ my-plugin/
   "name": "片单",
   "version": "1.0.0",
   "entry": "index.js",
+  "author": "作者名",
   "description": "一句话说明",
   "httpAllow": ["api.example.com"],
   "permissions": ["ui.page", "http.get"]
@@ -54,6 +59,7 @@ my-plugin/
 | `id` | 2–64 个字符。用 `.` 分段。每段 1–40 个字符，小写字母开头，只含小写字母、数字和 `-`，不能以 `-` 结尾 |
 | `name` | 必填，最多 40 字，不能有控制字符 |
 | `description` | 可空，最多 200 字 |
+| `author` | 可空，最多 40 字，不能有控制字符。上架到插件市场时必填，并显示在插件卡片上 |
 | `version` | `x.y.z`，三段都是数字，例如 `1.0.0` |
 | `entry` | 相对路径，默认 `index.js`，必须以 `.js` 结尾，最长 80。不能是绝对路径，也不能以 `.` 开头 |
 | `permissions` | 至少一项，只能用下面「权限」表里的名字 |
@@ -84,7 +90,7 @@ const text = await harbor.call(method, args);
 
 `register` 可以多次调用，后一次覆盖前一次。没有对应权限的项目会被丢掉。`setLibrary`、`setSettings`、`setHome`、`setDetail`、`setAlerts`、`setCalendar` 会先检查字段；不合格的整份更新会被忽略，界面保持上一次的内容。`setAlerts` 传入空数组会清掉提醒。`setCalendar` 传入空数组会清掉即将更新的名单。
 
-`handle` 用来实现 Harbor 会来调的函数，目前有 `getDetail`、`getPlayInfo`、`getDownloadInfo` 和 `search`。没实现时，Harbor 收到「插件没有这个接口」。函数抛出的 `Error` 会把 `message` 显示给用户，所以用中文写失败原因。
+`handle` 用来实现 Harbor 会来调的函数，目前有 `getDetail`、`getPlayInfo`、`getDownloadInfo`、`search` 和 `getActionForm`。没实现时，Harbor 收到「插件没有这个接口」。函数抛出的 `Error` 会把 `message` 显示给用户，所以用中文写失败原因。`getActionForm` 的失败不直接弹出这句，见「登记界面入口」。
 
 `call` 成功时得到返回值，失败时 reject 一个 `Error`。
 
@@ -282,7 +288,7 @@ harbor.handle("getPlayInfo", async () => {
 
 `url` 还要同时满足：
 
-- http 或 https，最长 2000，不能有用户名、密码。可以带端口，例如 `http://live.example.com:8080/a.m3u8`
+- http 或 https，最长 65536，不能有用户名、密码。可以带端口，例如 `http://live.example.com:8080/a.m3u8`。签名链接经常超过 2000，不要在插件里按 2000 字拒绝
 - 主机名等于 `httpAllow` 里的某一项，或者是它的子域名。名单是 `example.com` 时，`cdn.example.com` 可以播放
 - 或者协议、主机和端口与用户在设置里保存过的 `origin` 相同。保存了 `http://192.168.1.10:8080`，就可以播放 `http://192.168.1.10:8080/a.m3u8`。换端口、换协议，或者没保存过的 IP 和 `localhost`，仍然拒绝。链路本地地址 `169.254.*.*` 保存不下来，也不能播放
 
@@ -300,7 +306,7 @@ Harbor 把这次选的 `id` 记在这台电脑上，按插件 id 和这一集的
 
 `subtitles` 是外挂字幕，最多 6 条，加进播放器的字幕菜单。每一条：
 
-- `url` 必填。规则和播放地址相同：http 或 https，最长 2000。主机名不在 `httpAllow` 里、也不是用户保存过的地址时，这一条丢掉，影片照常播。
+- `url` 必填。规则和播放地址相同：http 或 https，最长 65536。主机名不在 `httpAllow` 里、也不是用户保存过的地址时，这一条丢掉，影片照常播。
 - 同一个地址只留第一条。
 - `language` 可以不写。写了就要像 `zh`、`en` 或 `zh-Hans`：2 到 8 个字母，可以再加一段横线和 2 到 8 个字母或数字。对不上的语言码会被清掉，字幕还在，只是没有语言。
 - `label` 最长 24，显示在字幕菜单里。不写时菜单里叫「字幕」。
@@ -344,7 +350,7 @@ harbor.handle("getDownloadInfo", async ({ id }) => {
 });
 ```
 
-`url` 的站点和 `getPlayInfo` 相同，必须是 http 或 https 的视频文件直链，例如 mp4、mkv。`.m3u8`、`.mpd` 和 `live: true` 不会下载，这条会记成失败。没有地址就抛错，例如 `throw new Error("没有下载地址")`。`headers` 的规则和播放地址相同。
+`url` 的站点和 `getPlayInfo` 相同，必须是 http 或 https 的视频文件直链，例如 mp4、mkv，最长 65536。`.m3u8`、`.mpd` 和 `live: true` 不会下载，这条会记成失败。没有地址就抛错，例如 `throw new Error("没有下载地址")`。`headers` 的规则和播放地址相同。
 
 用户在设置 → 存储里指定一个总目录。Harbor 自己决定里面怎么放：
 
@@ -379,8 +385,8 @@ harbor.handle("getDownloadInfo", async ({ id }) => {
 | `view` | 切换海报、横图、列表 | `{ id }`：`poster`、`thumb` 或 `list` |
 | `home` | 应用打开大约 20 秒后，以及之后大约每 15 分钟 | `{}`。用来刷新首页那一行。只发给有 `ui.page` 的插件 |
 | `detail` | 打开媒体库里一部电影、剧集或单集的详情 | `{ item }`，条目见上面的字段。只发给有 `ui.detail` 的插件 |
-| `detailAction` | 用户点了详情页上的插件按钮 | `{ actionId, item, values? }`。媒体库详情上 `item` 是媒体库条目，插件自己的详情上 `item` 是插件条目。这项写了 `form` 时，用户确定后才发，`values` 是表单字段。没写 `form` 时点了就发，没有 `values` |
-| `cardMenu` | 用户点了右键里的插件项 | `{ actionId, item, values? }`。规则和 `detailAction` 一样。写了 `form` 时先弹表单，确定后 `values` 才带上；没写则点了直接发 |
+| `detailAction` | 用户点了详情页上的插件按钮 | `{ actionId, item, values? }`。媒体库详情上 `item` 是媒体库条目，插件自己的详情上 `item` 是插件条目。这项写了 `form` 或 `dynamic: true` 时，用户确定后才发，`values` 是表单字段。都没写时点了就发，没有 `values` |
+| `cardMenu` | 用户点了右键里的插件项 | `{ actionId, item, values? }`。规则和 `detailAction` 一样。写了 `form` 或 `dynamic: true` 时先弹表单，确定后 `values` 才带上；都没写则点了直接发 |
 | `settings` | 用户提交了设置 | `{ values }`，键是字段 id |
 | `playback` | 播放开始、暂停或结束 | `{ phase, positionSec, item, pluginId? }`。`phase` 是 `start`、`pause` 或 `end`。媒体库播放没有 `pluginId`。插件自己的地址播放时带 `pluginId`，`item.id` 是这个插件给出的卡片或分集 id |
 
@@ -455,7 +461,9 @@ harbor.register({
 
 每个插件最多 4 个按钮，两种作用域加在一起算。点一个按钮不会自己打开页面，也不会改 Harbor 的播放和收藏。插件收到 `detailAction` 之后自己决定下一步，例如用 `openUrl` 打开网页或外部播放器。`actionId` 就是登记时的 `id`。
 
-`detailActions` 和 `cardMenu` 都可以写 `form`。没写，或者写了但没有合法字段，点了就直接发事件，内容里没有 `values`。写了合法字段时，Harbor 先弹出这张表单，标题用这项的 `label`。用户点「取消」或关掉弹窗，不发事件。点「确定」才发，`values` 里有全部字段的当前值。字段规则和设置表单一样，见「设置」。`origin` 在这里只作为这一次提交的字符串，不会记成插件可访问的主机。Harbor 不保存这些值。
+`detailActions` 和 `cardMenu` 都可以写 `form`。没写，或者写了但没有合法字段，点了就直接发事件，内容里没有 `values`。写了合法字段时，Harbor 先弹出这张表单，标题用这项的 `label`。用户点「取消」或关掉弹窗，不发事件。点「确定」才发，`values` 里有全部字段的当前值。字段类型、长度和选项数量跟设置表单一样，见「设置」。`origin` 在这里只作为这一次提交的字符串，不会记成插件可访问的主机。Harbor 不保存这些值。
+
+同一项还可以写 `dynamic: true`。用户一点，Harbor 先调用 `getActionForm`，参数是 `{ actionId, item }`。`item` 和事件里的条目一样。插件返回一张表单，字段规则和 `form` 一样。这样可以按当前电影或剧集换字段，也可以先去远端把选项列出来。返回里没有合法字段、函数没实现，或 15 秒内没有响应时，如果这项还写了 `form`，就用那张；否则弹出「没有准备好表单」，不发事件。用户确定后事件和普通表单一样，带 `values`。点「取消」不发。`getActionForm` 要在 `harbor.handle` 里实现。
 
 ```js
 cardMenu: [
@@ -468,7 +476,19 @@ cardMenu: [
       fields: [{ id: "text", type: "text", label: "备注", value: "" }],
     },
   },
+  { id: "subscribe", label: "订阅", dynamic: true },
 ],
+```
+
+```js
+harbor.handle("getActionForm", async ({ actionId, item }) => {
+  if (actionId !== "subscribe") return { fields: [] };
+  const tv = item && String(item.type || "") === "Series";
+  return {
+    description: tv ? "订阅剧集" : "订阅电影",
+    fields: [{ id: "keyword", type: "text", label: "搜索词", value: "" }],
+  };
+});
 ```
 
 ```js
@@ -786,12 +806,13 @@ harbor.setSettings({
 });
 ```
 
-最多 8 个字段。id 匹配 `^[a-zA-Z0-9_-]{1,32}$`，不能重复。标签最长 24，字段说明最长 200，占位符最长 80。不认识的类型会被丢掉。
+字段数量不设上限。id 匹配 `^[a-zA-Z0-9_-]{1,32}$`，不能重复，重复的丢掉。标签最长 24，字段说明最长 200，占位符最长 80。不认识的类型会被丢掉。卡片菜单和详情按钮弹出的表单用同样的字段规则。
 
-- `text` 的值最长 200，`textarea` 最长 1000。用户点「保存」或在单行文本按 Enter 才提交，Harbor 弹出「已保存」。地址不合法或记不下来时只提示错误。开关、下拉和滑杆一切换就提交，不再额外提示。
+- `text` 的值最长 200，`textarea` 最长 1000。用户点「保存」或在单行文本按 Enter 才提交，Harbor 弹出「已保存」。地址不合法或记不下来时只提示错误。开关、下拉、多选和滑杆一切换就提交，不再额外提示。动作表单里的多选要等用户点「确定」。
 - `origin` 和 `text` 一样，用户点「保存」才提交。值必须是 `http` 或 `https`，只含主机和端口，不能带路径、查询、用户名或密码。公网域名、IPv4（含内网和 `127.0.0.1`）和 `localhost` 可以，链路本地地址 `169.254.*.*` 不行。最多记 4 个。空着保存会清掉已记下的地址。写了路径时这一次不改已记下的地址，字段里仍留着原文，方便改。Harbor 只在用户保存时记下这些地址，插件用 `storageSet` 存自己的配置，存进去不会多出可访问的主机。
 - `toggle` 只有 `value` 是 `true` 才是开。一切换就提交。
-- `select` 至少要有一个选项，最多 16 个。当前值不在选项里时，会落到第一项。一选择就提交。没有合法选项的字段不会出现。
+- `select` 至少要有一个选项，最多 200 个。当前值不在选项里时，会落到第一项。一选择就提交。没有合法选项的字段不会出现。
+- `checks` 是多选，选项规则和 `select` 一样。`value` 是已选 id 的数组。不在选项里的丢掉，重复的只留一个，空数组表示都没选。设置里一点就提交。没有合法选项的字段不会出现。
 - `slider` 的 `min` 和 `max` 在 -1000000 到 1000000 之间，并且 `max` 必须大于 `min`。`step` 最小 0.001。松手后提交。值会被限制在 `min` 和 `max` 之间。
 
 每次提交都是 `settings` 事件，`values` 里有全部字段的当前值，不只是刚改的那一个。插件自己检查，再 `storageSet` 存起来。Harbor 不替插件保存设置。
