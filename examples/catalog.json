@@ -1,0 +1,13 @@
+{
+  "name": "Harbor 的测试插件",
+  "plugins": [
+    {
+      "id": "tmdb",
+      "name": "TMDB",
+      "version": "1.0.0",
+      "author": "oreki",
+      "description": "把 TMDB 的电影和剧集浏览成媒体库：分类、搜索、翻页、海报和分季分集。需要 API Key。只有资料，没有播放地址。",
+      "path": "plugins/tmdb"
+    }
+  ]
+}
