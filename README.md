@@ -136,7 +136,7 @@
 
 装好之后，插件可以有自己的列表，也可以出现在侧栏、首页、搜索和影视详情里。有播放地址的条目交给现有播放器，进度记在本机，也能出现在继续观看。能播放的卡片可以本地收藏。声明了下载并给出视频直链的插件，可以在详情里把影片或剧集保存到本地，下次优先播放这份文件。从文件夹安装时，清单里的版本更高，卡片上会标「可更新」。
 
-本仓库带了一份可以直接安装的 [豆瓣插件](examples/plugins/douban-link)。它显示豆瓣电影和剧集榜单，可以搜索、排序和翻页；库里有的打开媒体库详情，其余向豆瓣要简介。填好 MoviePilot 的地址和 API Key 后，卡片和详情里可以提交订阅。编写插件见 [插件开发](docs/PLUGIN_HOST.md)。
+本仓库带了一份可以直接安装的 [豆瓣插件](examples/plugins/douban-link)。它显示豆瓣电影和剧集榜单，可以搜索、排序和翻页；库里有的打开媒体库详情，其余向豆瓣要简介。填好 MoviePilot 的地址和 API Key 后，卡片和详情里可以提交订阅。编写插件见 [插件开发](https://github.com/envyafish/Harbor-Plugin-Market/blob/master/docs/PLUGIN_HOST.md)。
 
 ### 桌面端功能一览
 
@@ -186,7 +186,7 @@
 
 若需手动准备字幕生成模型（Sidecar），见 [手动下载教程](docs/MANUAL_SIDECAR_MODELS.md)。
 
-安装示例插件时，在「插件」里选择本仓库的 [douban-link](examples/plugins/douban-link) 文件夹。编写插件见 [插件开发](docs/PLUGIN_HOST.md)。
+安装示例插件时，在「插件」里选择本仓库的 [douban-link](examples/plugins/douban-link) 文件夹。编写插件见 [插件开发](https://github.com/envyafish/Harbor-Plugin-Market/blob/master/docs/PLUGIN_HOST.md)。
 
 电视与移动端请到 [Harbor TV](https://github.com/envyafish/Harbor-Android-TV-Release)、[Harbor 移动端](https://github.com/envyafish/harbor-android-mobile-release) 下载。
 
